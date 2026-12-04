@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>相手ポケモン早見</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* 1列。上に検索、下に一覧か1匹の詳細。対戦中に片手で見る前提 */
+:root{
+  --bg:#f3f5f1; --panel:#ffffff; --ink:#1b2321; --muted:#5c6863; --line:#d6dbd5;
+  --ours:#0b6a66; --ours-bg:#dff0ee;
+  --body:"Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#131918; --panel:#1c2423; --ink:#e7ece9; --muted:#98a5a0; --line:#2f3a38;
+    --ours:#6fd0c8; --ours-bg:#173532; color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#131918; --panel:#1c2423; --ink:#e7ece9; --muted:#98a5a0; --line:#2f3a38;
+  --ours:#6fd0c8; --ours-bg:#173532; color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.5}
+main{max-width:640px;margin:0 auto;padding:12px 16px 48px}
+.top{position:sticky;top:0;background:var(--bg);padding:8px 0 10px;z-index:2}
+h1{font-size:18px;margin:0 0 8px;font-weight:700}
+#q{width:100%;font:inherit;font-size:17px;padding:11px 12px;border:1.5px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+#q:focus-visible,button:focus-visible{outline:2px solid var(--ours);outline-offset:2px}
+.list{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.row{display:flex;align-items:baseline;gap:10px;width:100%;text-align:left;font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;cursor:pointer}
+.row .rk{color:var(--muted);font-variant-numeric:tabular-nums;min-width:2.6em;font-size:14px}
+.row .nm{font-weight:500;flex:1}
+.row .ty{color:var(--muted);font-size:13px;white-space:nowrap}
+.none{color:var(--muted);padding:16px 2px}
+#back{font:inherit;color:var(--ours);background:none;border:0;padding:8px 0;cursor:pointer;font-weight:500}
+.name{font-size:24px;font-weight:700;margin:2px 0 0;text-wrap:balance}
+.sub{color:var(--muted);font-size:14px;margin:0 0 4px}
+h2{font-size:15px;margin:22px 0 6px;font-weight:700}
+.cap{color:var(--muted);font-size:13px;margin:0 0 6px}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+td,th{padding:7px 10px;border-top:1px solid var(--line);text-align:left;vertical-align:baseline;font-size:15px}
+tr:first-child td,tr:first-child th{border-top:0}
+th{font-weight:500;color:var(--muted);font-size:13px}
+td.num{font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+td.sm{color:var(--muted);font-size:13px}
+tr.ours td{background:var(--ours-bg);color:var(--ours);font-weight:700}
+.tag{font-size:12px;border:1px solid currentColor;border-radius:4px;padding:0 5px;margin-left:6px;white-space:nowrap}
+.wrap{overflow-x:auto}
+.mini{display:grid;grid-template-columns:1fr;gap:6px}
+.kv{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:15px}
+.kv b{font-weight:500;color:var(--muted);font-size:13px;display:block}
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <h1>相手ポケモン早見</h1>
+    <input id="q" type="search" inputmode="text" autocomplete="off" placeholder="相手の名前(ひらがなでも可)" aria-label="相手のポケモンの名前">
+  </div>
+  <div id="view"><p class="none">読み込み中</p></div>
+</main>
+<script>
+let D=null, cur=null;
+const $=s=>document.querySelector(s);
+const kata=s=>s.replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+96));
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const NOTE={
+  'ザングース':'ダメージは、相手がどく状態(どくぼうそう発動中)の値です。',
+  'イダイトウ (オスのすがた)':'おはかまいりは威力50で計算しています。相手の味方が1匹倒れると2倍、2匹倒れると3倍になります。',
+  'イダイトウ (メスのすがた)':'おはかまいりは威力50で計算しています。相手の味方が1匹倒れると2倍、2匹倒れると3倍になります。',
+  'ミミッキュ':'ばけのかわで、こちらの最初の攻撃1回は防がれます。',
+  'マスカーニャ':'へんげんじざいで、出てきて最初の技はタイプ一致になります。その分を入れた値です。'
+};
+function list(){
+  cur=null;
+  const q=kata($('#q').value.trim());
+  const hit=D.p.filter(p=>!q||p.n.includes(q));
+  if(!hit.length){$('#view').innerHTML='<p class="none">見つかりません。使用率の順位に入っているポケモンだけ載せています。</p>';return;}
+  $('#view').innerHTML=(q?'':'<p class="cap">シングル使用率の順。名前を押すと詳細が出ます。</p>')+'<div class="list">'+hit.map(p=>
+    `<button class="row" data-i="${D.p.indexOf(p)}"><span class="rk">${p.r}位</span><span class="nm">${esc(p.n)}</span><span class="ty">${p.t.join('・')}</span></button>`).join('')+'</div>';
+}
+function speeds(p){
+  const rows=[];
+  const add=(s,label)=>{
+    rows.push({v:Math.floor((s+52)*1.1),l:label+'最速'});
+    rows.push({v:s+52,l:label+'準速'});
+    rows.push({v:s+20,l:label+'無振り'});
+  };
+  add(p.s,'');
+  if(p.it.some(x=>x[0]==='こだわりスカーフ')){
+    rows.push({v:Math.floor(Math.floor((p.s+52)*1.1)*1.5),l:'最速スカーフ'});
+    rows.push({v:Math.floor((p.s+52)*1.5),l:'準速スカーフ'});
+  }
+  const seen=new Set();
+  p.mg.forEach(m=>{ if(m.s!==p.s && !seen.has(m.s)){seen.add(m.s);add(m.s,'メガシンカ後 ');} });
+  const common=p.set?p.set[3]:null; let marked=false;
+  rows.forEach(r=>{ if(!marked&&common===r.v){r.c=true;marked=true;} });
+  D.ours.forEach(o=>rows.push({v:o.s,l:o.n,o:true}));
+  rows.sort((a,b)=>b.v-a.v||((a.o?1:0)-(b.o?1:0)));
+  return rows;
+}
+function detail(i){
+  const p=D.p[i]; cur=i;
+  let h=`<button id="back">← 一覧に戻る</button><p class="name">${esc(p.n)}</p><p class="sub">${p.t.join('・')}　使用率${p.r}位</p>`;
+  if(p.mg.length){h+=`<p class="sub">メガシンカ後：${p.mg.map(m=>esc(m.it)+'で'+m.t.join('・')+(m.ab?'、特性'+esc(m.ab):'')).join(' / ')}</p>`;}
+
+  h+=`<h2>素早さの順</h2><p class="cap">上ほど速い。色の付いた行がこちらの6匹。</p><table>`+speeds(p).map(r=>
+    `<tr class="${r.o?'ours':''}"><td class="num">${r.v}</td><td>${esc(r.l)}${r.c?'<span class="tag">一番多い型</span>':''}</td></tr>`).join('')+'</table>';
+
+  h+=`<h2>よく使う技</h2><table>`+p.mv.map(m=>`<tr><td>${esc(m[0])}</td><td class="sm">${m[1]}</td><td class="num">${m[2]}</td></tr>`).join('')+'</table>';
+
+  const kv=(t,a)=>a&&a.length?`<div class="kv"><b>${t}</b>${a.map(x=>esc(x[0])+' '+x[1]).join('、')}</div>`:'';
+  h+=`<h2>持ち物、特性、性格</h2><div class="mini">${kv('持ち物',p.it)}${kv('特性',p.ab)}${kv('性格',p.na)}</div>`;
+
+  if(p.mu){
+    h+=`<h2>こちらの6匹との撃ち合い</h2><p class="cap">相手は一番多い型(${esc(p.set[0])}、${esc(p.set[1])}、${esc(p.set[2])})。計算式の目安で、HPに対する割合です。</p>`;
+    if(NOTE[p.n]) h+=`<p class="cap">${NOTE[p.n]}</p>`;
+    h+='<div class="wrap"><table><tr><th>こちら</th><th>与える</th><th>受ける(最大)</th></tr>'+p.mu.map((m,k)=>{
+      const give=m[2]>0?`${esc(m[0])}<br>${m[1]}〜${m[2]}％`:'当たる技なし';
+      const take=m[5]>0?`${esc(m[3])}<br>${m[5]}％`:'ほぼ無し';
+      return `<tr><td style="white-space:nowrap">${esc(D.ours[k].n)}</td><td>${give}</td><td>${take}</td></tr>`;}).join('')+'</table></div>';
+  }
+  $('#view').innerHTML=h; window.scrollTo(0,0);
+}
+document.addEventListener('click',e=>{
+  const r=e.target.closest('.row'); if(r){detail(+r.dataset.i);return;}
+  if(e.target.id==='back'){list();}
+});
+$('#q').addEventListener('input',list);
+fetch('data.json').then(r=>r.json()).then(d=>{D=d;list();}).catch(()=>{$('#view').innerHTML='<p class="none">データを読み込めませんでした。ページを開き直してください。</p>';});
+</script>
+</body>
+</html>
